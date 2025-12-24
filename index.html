@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>亚马逊主图生成器 - V9 (异形布局版)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <style>
+        body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #f0f2f5; height: 100vh; display: flex; overflow: hidden; }
+        
+        /* 左侧控制面板 */
+        .sidebar { width: 340px; background: white; padding: 25px; box-shadow: 2px 0 10px rgba(0,0,0,0.05); display: flex; flex-direction: column; z-index: 10; overflow-y: auto; }
+        .sidebar h1 { font-size: 20px; color: #1a1a1a; margin-bottom: 5px; }
+        .sidebar p { font-size: 13px; color: #666; margin-bottom: 20px; }
+        
+        .control-group { margin-bottom: 18px; }
+        .control-group label { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; color: #444; margin-bottom: 6px; }
+        .control-group input[type=range] { width: 100%; cursor: pointer; accent-color: #6366f1; }
+        .value-display { color: #6366f1; }
+
+        .btn-upload { background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%); color: white; padding: 12px; border-radius: 8px; text-align: center; cursor: pointer; font-weight: bold; transition: 0.2s; display: block; margin-bottom: 10px; box-shadow: 0 4px 10px rgba(99, 102, 241, 0.3); }
+        .btn-upload:hover { opacity: 0.9; transform: translateY(-1px); }
+        .btn-upload input { display: none; }
+
+        .btn-shuffle { background: #f59e0b; color: white; border: none; padding: 10px; border-radius: 8px; font-weight: bold; cursor: pointer; width: 100%; margin-bottom: 20px; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 10px rgba(245, 158, 11, 0.3); transition: 0.2s;}
+        .btn-shuffle:hover { background: #d97706; transform: translateY(-1px); }
+
+        .btn-download { background: #10b981; color: white; border: none; padding: 12px; border-radius: 8px; font-weight: bold; cursor: pointer; width: 100%; margin-top: auto; font-size: 16px; transition: 0.2s; box-shadow: 0 4px 10px rgba(16, 185, 129, 0.3); }
+        .btn-download:hover { background: #059669; }
+        
+        .toggle-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+        .toggle-label { font-size: 14px; font-weight: 600; color: #444; }
+
+        /* 右侧预览区 */
+        .preview-area { flex: 1; display: flex; justify-content: center; align-items: center; background: #e5e7eb; padding: 20px; position: relative; }
+        #mainCanvas { max-width: 100%; max-height: 90vh; box-shadow: 0 20px 50px rgba(0,0,0,0.15); border-radius: 4px; background-image: conic-gradient(#eee 25%, white 0 50%, #eee 0 75%, white 0); background-size: 20px 20px; }
+        
+        .loading-overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,0.9); display: none; justify-content: center; align-items: center; flex-direction: column; z-index: 20; }
+        .spinner { border: 4px solid #f3f3f3; border-top: 4px solid #6366f1; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin-bottom: 15px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <h1>🛠️ V9 控制台</h1>
+        <p>布局: 4-4-5-4-4 (C位居中)</p>
+
+        <label class="btn-upload">
+            📂 上传 PDF 文件
+            <input type="file" id="file-input" accept=".pdf" />
+        </label>
+
+        <button id="shuffle-btn" class="btn-shuffle" disabled>
+            🔀 随机排列背景卡片
+        </button>
+
+        <hr style="border: 0; border-top: 1px solid #eee; margin: 15px 0;">
+
+        <div class="control-group">
+            <label>整体旋转 <span id="val-rotation" class="value-display">-30°</span></label>
+            <input type="range" id="inp-rotation" min="-180" max="180" value="-30">
+        </div>
+
+        <div class="control-group">
+            <label>卡片大小 <span id="val-scale" class="value-display">0.18</span></label>
+            <input type="range" id="inp-scale" min="0.1" max="0.30" step="0.005" value="0.18">
+        </div>
+
+        <div class="control-group">
+            <label>卡片间距 (px) <span id="val-gap" class="value-display">30</span></label>
+            <input type="range" id="inp-gap" min="0" max="100" value="30">
+        </div>
+
+        <div class="control-group">
+            <label>圆角大小 <span id="val-radius" class="value-display">25</span></label>
+            <input type="range" id="inp-radius" min="0" max="100" value="25">
+        </div>
+
+        <div class="toggle-row">
+            <span class="toggle-label">背景透明 (PNG)</span>
+            <input type="checkbox" id="inp-transparent">
+        </div>
+        
+        <div class="toggle-row">
+            <span class="toggle-label">显示中心首图</span>
+            <input type="checkbox" id="inp-showHero" checked>
+        </div>
+
+        <button id="download-btn" class="btn-download" disabled>⬇️ 下载高清大图</button>
+    </div>
+
+    <div class="preview-area">
+        <canvas id="mainCanvas"></canvas>
+        <div id="loading-overlay" class="loading-overlay">
+            <div class="spinner"></div>
+            <div id="loading-text">正在处理...</div>
+        </div>
+    </div>
+
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // DOM 元素
+        const canvas = document.getElementById('mainCanvas');
+        const ctx = canvas.getContext('2d');
+        const fileInput = document.getElementById('file-input');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const loadingText = document.getElementById('loading-text');
+        const downloadBtn = document.getElementById('download-btn');
+        const shuffleBtn = document.getElementById('shuffle-btn');
+
+        // 输入控件
+        const inputs = {
+            rotation: document.getElementById('inp-rotation'),
+            scale: document.getElementById('inp-scale'),
+            gap: document.getElementById('inp-gap'),
+            radius: document.getElementById('inp-radius'),
+            transparent: document.getElementById('inp-transparent'),
+            showHero: document.getElementById('inp-showHero')
+        };
+
+        const displays = {
+            rotation: document.getElementById('val-rotation'),
+            scale: document.getElementById('val-scale'),
+            gap: document.getElementById('val-gap'),
+            radius: document.getElementById('val-radius')
+        };
+
+        // 全局状态
+        let STATE = {
+            heroCanvas: null, // 首页
+            bgCanvases: [],   // 背景页 (原始顺序)
+            shuffledIndices: [], // 随机顺序索引
+            isLoaded: false
+        };
+
+        // 固定高清画布
+        const CANVAS_SIZE = 3000;
+        
+        // --- 核心布局配置 (4-4-5-4-4) ---
+        // 这是一个数组，代表每一行有几张卡片
+        const ROW_STRUCTURE = [4, 4, 5, 4, 4]; 
+        
+        // 计算 Hero 所在的绝对索引
+        // 第1行4张 + 第2行4张 + 第3行中间(第3张) = 4 + 4 + 2 = 10 (索引为10)
+        // 注意：编程索引从0开始，所以第3张是 index 2
+        const HERO_ABSOLUTE_INDEX = 10; 
+
+        canvas.width = CANVAS_SIZE;
+        canvas.height = CANVAS_SIZE;
+
+        // --- 事件监听 ---
+        
+        // 1. 上传
+        fileInput.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            showLoading(true, '正在解析 PDF...');
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument(arrayBuffer).promise;
+                await preRenderPages(pdf);
+                
+                STATE.isLoaded = true;
+                downloadBtn.disabled = false;
+                shuffleBtn.disabled = false;
+                downloadBtn.innerText = "⬇️ 下载高清大图";
+                
+                // 初始化随机顺序
+                shuffleBackgrounds();
+                renderScene();
+                showLoading(false);
+            } catch (err) {
+                console.error(err);
+                alert('解析出错');
+                showLoading(false);
+            }
+        });
+
+        // 2. 随机洗牌
+        shuffleBtn.addEventListener('click', () => {
+            if (!STATE.isLoaded) return;
+            shuffleBackgrounds();
+            renderScene();
+        });
+
+        // 3. 滑块实时更新
+        Object.keys(inputs).forEach(key => {
+            inputs[key].addEventListener('input', (e) => {
+                if (displays[key]) {
+                    displays[key].innerText = e.target.value + (key === 'rotation' ? '°' : '');
+                }
+                if (STATE.isLoaded) renderScene();
+            });
+        });
+
+        // 4. 下载
+        downloadBtn.addEventListener('click', () => {
+            if (!STATE.isLoaded) return;
+            const isTransparent = inputs.transparent.checked;
+            const link = document.createElement('a');
+            link.download = isTransparent ? 'amazon-v9-staggered.png' : 'amazon-v9-staggered.jpg';
+            link.href = canvas.toDataURL(isTransparent ? 'image/png' : 'image/jpeg', 0.92);
+            link.click();
+        });
+
+        // --- 逻辑函数 ---
+
+        async function preRenderPages(pdf) {
+            STATE.bgCanvases = [];
+            STATE.heroCanvas = null;
+
+            // 1. 渲染 Hero (第1页)
+            const heroPage = await pdf.getPage(1);
+            STATE.heroCanvas = await renderToOffscreen(heroPage);
+
+            // 2. 渲染背景 (从第2页开始)
+            // 我们总共需要 21 个位置 (4+4+5+4+4=21)，减去1个Hero，需要20张背景图
+            // 循环读取 PDF 页面
+            const maxNeeded = 20; 
+            const bgSourceCount = Math.max(1, pdf.numPages - 1);
+            
+            for (let i = 0; i < maxNeeded; i++) {
+                if (pdf.numPages > 1) {
+                    // 循环取页：第2页, 第3页... 到底后回到第2页
+                    const pageNum = 2 + (i % bgSourceCount);
+                    const p = await pdf.getPage(pageNum);
+                    STATE.bgCanvases.push(await renderToOffscreen(p));
+                } else {
+                    STATE.bgCanvases.push(STATE.heroCanvas);
+                }
+            }
+        }
+
+        function shuffleBackgrounds() {
+            // 生成一个 0 到 N-1 的数组，然后打乱
+            const len = STATE.bgCanvases.length;
+            const indices = Array.from({length: len}, (_, i) => i);
+            
+            // Fisher-Yates 洗牌算法
+            for (let i = indices.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [indices[i], indices[j]] = [indices[j], indices[i]];
+            }
+            STATE.shuffledIndices = indices;
+        }
+
+        async function renderToOffscreen(page) {
+            const viewport = page.getViewport({ scale: 2.5 });
+            const c = document.createElement('canvas');
+            c.width = viewport.width;
+            c.height = viewport.height;
+            await page.render({ canvasContext: c.getContext('2d'), viewport }).promise;
+            return c;
+        }
+
+        function renderScene() {
+            const settings = {
+                rotation: parseInt(inputs.rotation.value),
+                scale: parseFloat(inputs.scale.value),
+                gap: parseInt(inputs.gap.value),
+                radius: parseInt(inputs.radius.value),
+                transparent: inputs.transparent.checked,
+                showHero: inputs.showHero.checked
+            };
+
+            // 清空画布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (!settings.transparent) {
+                ctx.fillStyle = '#f8f9fa';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            // --- 动态布局计算 ---
+            // 1. 计算卡片尺寸
+            const realCardW = CANVAS_SIZE * settings.scale;
+            // 比例参考 Hero
+            const aspect = STATE.heroCanvas.width / STATE.heroCanvas.height;
+            const realCardH = realCardW / aspect;
+
+            // 2. 计算整个形状的高度
+            const totalRows = ROW_STRUCTURE.length; // 5行
+            const shapeTotalH = (totalRows * realCardH) + ((totalRows - 1) * settings.gap);
+            const startY = (CANVAS_SIZE - shapeTotalH) / 2;
+
+            // 3. 预计算旋转
+            const cx = CANVAS_SIZE / 2;
+            const cy = CANVAS_SIZE / 2;
+            const theta = settings.rotation * Math.PI / 180;
+            const cos = Math.cos(theta);
+            const sin = Math.sin(theta);
+
+            // 4. 遍历绘制
+            let cardCounter = 0; // 全局计数器 0-20
+            let bgUsageIndex = 0; // 背景图使用的计数
+
+            ROW_STRUCTURE.forEach((cardsInRow, rowIndex) => {
+                // 计算这一行的总宽度，以便居中
+                const rowTotalW = (cardsInRow * realCardW) + ((cardsInRow - 1) * settings.gap);
+                const startX = (CANVAS_SIZE - rowTotalW) / 2;
+
+                for (let col = 0; col < cardsInRow; col++) {
+                    const isHeroPos = (cardCounter === HERO_ABSOLUTE_INDEX);
+                    let img;
+
+                    if (isHeroPos) {
+                        // 如果是 C 位
+                        if (!settings.showHero) {
+                            cardCounter++; continue; 
+                        }
+                        img = STATE.heroCanvas;
+                    } else {
+                        // 使用随机洗牌后的背景图
+                        const shuffledIdx = STATE.shuffledIndices[bgUsageIndex % STATE.shuffledIndices.length];
+                        img = STATE.bgCanvases[shuffledIdx];
+                        bgUsageIndex++;
+                    }
+
+                    // 计算当前卡片的中心坐标 (未旋转)
+                    const itemCX = startX + (col * (realCardW + settings.gap)) + (realCardW / 2);
+                    const itemCY = startY + (rowIndex * (realCardH + settings.gap)) + (realCardH / 2);
+
+                    // 旋转坐标
+                    const dx = itemCX - cx;
+                    const dy = itemCY - cy;
+                    const rotX = cx + (dx * cos - dy * sin);
+                    const rotY = cy + (dx * sin + dy * cos);
+
+                    // 绘制
+                    drawCard(img, rotX, rotY, settings.rotation, realCardW, realCardH, settings.radius);
+                    
+                    cardCounter++;
+                }
+            });
+        }
+
+        function drawCard(img, x, y, angle, w, h, radius) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle * Math.PI / 180);
+
+            const xPos = -w / 2;
+            const yPos = -h / 2;
+
+            ctx.shadowColor = 'rgba(0,0,0,0.25)';
+            ctx.shadowBlur = 35;
+            const rad = angle * Math.PI / 180;
+            ctx.shadowOffsetX = 12 * Math.cos(rad);
+            ctx.shadowOffsetY = 12 * Math.sin(rad);
+
+            ctx.beginPath();
+            if (ctx.roundRect) {
+                ctx.roundRect(xPos, yPos, w, h, radius);
+            } else {
+                ctx.rect(xPos, yPos, w, h);
+            }
+            ctx.fillStyle = "#ffffff";
+            ctx.fill(); 
+
+            ctx.save();
+            ctx.shadowColor = "transparent"; 
+            ctx.clip();
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(xPos, yPos, w, h);
+            ctx.drawImage(img, xPos, yPos, w, h);
+            ctx.restore();
+
+            ctx.restore();
+        }
+
+        function showLoading(show, text) {
+            loadingOverlay.style.display = show ? 'flex' : 'none';
+            if (text) loadingText.innerText = text;
+        }
+    </script>
+</body>
+</html>
